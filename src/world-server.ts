@@ -18,13 +18,10 @@ const image =
   process.env.MINECRAFT_IMAGE ??
   "itzg/minecraft-server@sha256:70ebeefec1a75836d28fba4fa16cd0724f2eb88178efa7a1ab49aa6578fd4441";
 const network = process.env.MINECRAFT_NETWORK ?? "minecraft_default";
-const hostUploadDir =
-  process.env.HOST_UPLOAD_DIR ?? "/home/kuchi/code/mc-world-loader/data/worlds";
-const hostMinigamesDir =
-  process.env.HOST_MINIGAMES_DIR ?? "/home/kuchi/game-servers/minigames";
+const hostUploadDir = process.env.HOST_UPLOAD_DIR ?? "/home/kuchi/code/mc-world-loader/data/worlds";
+const hostMinigamesDir = process.env.HOST_MINIGAMES_DIR ?? "/home/kuchi/game-servers/minigames";
 const minigamesDir = process.env.MINIGAMES_DIR ?? "/minigames";
-const secretFile =
-  process.env.VELOCITY_SECRET_FILE ?? "/run/secrets/forwarding.secret";
+const secretFile = process.env.VELOCITY_SECRET_FILE ?? "/run/secrets/forwarding.secret";
 const memory = process.env.MINIGAME_MEMORY ?? "1280M";
 const version = process.env.MINIGAME_VERSION ?? "26.3";
 
@@ -132,10 +129,7 @@ async function ensureContainer(zip: string, serverName: string): Promise<void> {
       `MEMORY=${memory}`,
       `WORLD=/worlds/${zip}`,
     ],
-    binds: [
-      `${hostDataDir(serverName)}:/data`,
-      `${hostUploadDir}:/worlds:ro`,
-    ],
+    binds: [`${hostDataDir(serverName)}:/data`, `${hostUploadDir}:/worlds:ro`],
     network,
     alias: serverName,
     labels: {
@@ -158,9 +152,7 @@ async function ensureVelocityForwarding(serverName: string): Promise<void> {
   }
 
   await startContainer(name);
-  await waitFor(`${name} paper-global.yml`, 8 * 60 * 1000, async () =>
-    exists(configPath),
-  );
+  await waitFor(`${name} paper-global.yml`, 8 * 60 * 1000, async () => exists(configPath));
   await waitFor(`${name} first boot`, 8 * 60 * 1000, async () => {
     const logs = await containerLogs(name);
     return logs.includes("Done (");

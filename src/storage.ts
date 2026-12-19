@@ -32,10 +32,7 @@ export async function ensureUploadDir(): Promise<void> {
   await mkdir(uploadDir, { recursive: true });
 }
 
-export async function saveZip(
-  originalName: string,
-  bytes: Uint8Array,
-): Promise<string> {
+export async function saveZip(originalName: string, bytes: Uint8Array): Promise<string> {
   await ensureUploadDir();
   const filename = `${Date.now()}-${sanitizeZipName(originalName)}`;
   await writeFile(join(uploadDir, filename), bytes);

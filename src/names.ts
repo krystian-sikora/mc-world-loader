@@ -1,12 +1,4 @@
-const RESERVED = new Set([
-  "hub",
-  "parkour",
-  "speed-builders",
-  "bedwars",
-  "mc",
-  "proxy",
-  "worlds",
-]);
+const RESERVED = new Set(["hub", "parkour", "speed-builders", "bedwars", "mc", "proxy", "worlds"]);
 
 export function zipStem(filename: string): string {
   return filename.replace(/\.zip$/i, "").replace(/^\d+-/, "");

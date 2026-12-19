@@ -3,8 +3,7 @@ import { restartContainer } from "./docker";
 import { containerName } from "./names";
 
 const velocityToml = process.env.VELOCITY_TOML ?? "/hub/velocity.toml";
-const autostopperConfig =
-  process.env.AUTOSTOPPER_CONFIG ?? "/hub/autostopper.yml";
+const autostopperConfig = process.env.AUTOSTOPPER_CONFIG ?? "/hub/autostopper.yml";
 const proxyContainer = process.env.PROXY_CONTAINER ?? "mc-proxy";
 
 function hasVelocityServer(toml: string, name: string): boolean {

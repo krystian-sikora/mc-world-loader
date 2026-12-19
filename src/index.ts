@@ -6,13 +6,7 @@ import {
   saveZip,
   uploadDir,
 } from "./storage";
-import {
-  currentJob,
-  listWorldStatuses,
-  runWorld,
-  stopWorld,
-  type WorldStatus,
-} from "./world-server";
+import { currentJob, listWorldStatuses, runWorld, stopWorld } from "./world-server";
 import { page } from "./page.ts";
 
 const port = Number(process.env.PORT ?? 3000);

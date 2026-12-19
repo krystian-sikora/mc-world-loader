@@ -16,11 +16,7 @@ type DockerResponse = {
   body: string;
 };
 
-function dockerRequest(
-  method: string,
-  path: string,
-  body?: unknown,
-): Promise<DockerResponse> {
+function dockerRequest(method: string, path: string, body?: unknown): Promise<DockerResponse> {
   const payload = body === undefined ? undefined : JSON.stringify(body);
 
   return new Promise((resolve, reject) => {
@@ -55,11 +51,7 @@ function dockerRequest(
   });
 }
 
-async function dockerJson<T>(
-  method: string,
-  path: string,
-  body?: unknown,
-): Promise<T> {
+async function dockerJson<T>(method: string, path: string, body?: unknown): Promise<T> {
   const res = await dockerRequest(method, path, body);
   if (res.status >= 400) {
     throw new Error(`Docker ${method} ${path} failed: ${res.status} ${res.body}`);
@@ -70,9 +62,7 @@ async function dockerJson<T>(
   return JSON.parse(res.body) as T;
 }
 
-export async function inspectContainer(
-  name: string,
-): Promise<ContainerInfo | null> {
+export async function inspectContainer(name: string): Promise<ContainerInfo | null> {
   const res = await dockerRequest("GET", `/containers/${encodeURIComponent(name)}/json`);
   if (res.status === 404) {
     return null;
@@ -96,13 +86,8 @@ export async function inspectContainer(
 }
 
 export async function listLoaderContainers(): Promise<ContainerInfo[]> {
-  const filters = encodeURIComponent(
-    JSON.stringify({ label: [`${LOADER_LABEL}=1`] }),
-  );
-  return dockerJson<ContainerInfo[]>(
-    "GET",
-    `/containers/json?all=1&filters=${filters}`,
-  );
+  const filters = encodeURIComponent(JSON.stringify({ label: [`${LOADER_LABEL}=1`] }));
+  return dockerJson<ContainerInfo[]>("GET", `/containers/json?all=1&filters=${filters}`);
 }
 
 export async function createContainer(options: {
@@ -134,10 +119,7 @@ export async function createContainer(options: {
 }
 
 export async function startContainer(name: string): Promise<void> {
-  const res = await dockerRequest(
-    "POST",
-    `/containers/${encodeURIComponent(name)}/start`,
-  );
+  const res = await dockerRequest("POST", `/containers/${encodeURIComponent(name)}/start`);
   if (res.status === 304 || res.status === 204 || res.status === 200) {
     return;
   }
@@ -145,10 +127,7 @@ export async function startContainer(name: string): Promise<void> {
 }
 
 export async function stopContainer(name: string): Promise<void> {
-  const res = await dockerRequest(
-    "POST",
-    `/containers/${encodeURIComponent(name)}/stop?t=60`,
-  );
+  const res = await dockerRequest("POST", `/containers/${encodeURIComponent(name)}/stop?t=60`);
   if (res.status === 304 || res.status === 204 || res.status === 200) {
     return;
   }
@@ -159,10 +138,7 @@ export async function stopContainer(name: string): Promise<void> {
 }
 
 export async function restartContainer(name: string): Promise<void> {
-  const res = await dockerRequest(
-    "POST",
-    `/containers/${encodeURIComponent(name)}/restart?t=20`,
-  );
+  const res = await dockerRequest("POST", `/containers/${encodeURIComponent(name)}/restart?t=20`);
   if (res.status === 204 || res.status === 200) {
     return;
   }

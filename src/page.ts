@@ -1,4 +1,4 @@
-import { currentJob, WorldStatus } from './world-server.ts'
+import { currentJob, WorldStatus } from "./world-server.ts";
 
 function escapeHtml(value: string): string {
   return value
@@ -9,11 +9,7 @@ function escapeHtml(value: string): string {
     .replaceAll("'", "&#39;");
 }
 
-export function page(options: {
-  worlds: WorldStatus[];
-  ok?: string;
-  error?: string;
-}): string {
+export function page(options: { worlds: WorldStatus[]; ok?: string; error?: string }): string {
   const job = currentJob();
   const message = options.ok
     ? `<p>${escapeHtml(options.ok)}</p>`
