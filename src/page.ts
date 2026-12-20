@@ -1,4 +1,4 @@
-import { currentJob, WorldStatus } from "./world-server.ts";
+import { currentJob, WorldStatus, JobState } from "./world-server.ts";
 
 function escapeHtml(value: string): string {
   return value
@@ -9,18 +9,47 @@ function escapeHtml(value: string): string {
     .replaceAll("'", "&#39;");
 }
 
-export function page(options: { worlds: WorldStatus[]; ok?: string; error?: string }): string {
-  const job = currentJob();
-  const message = options.ok
-    ? `<p>${escapeHtml(options.ok)}</p>`
-    : options.error
-      ? `<p>Error: ${escapeHtml(options.error)}</p>`
-      : job.error
-        ? `<p>Error: ${escapeHtml(job.error)}</p>`
-        : job.message
-          ? `<p>${escapeHtml(job.message)}</p>`
-          : "";
+class OptionalString {
+  value: string;
 
+  constructor(value: string) {
+    this.value = value;
+  }
+
+  or(other: string): OptionalString {
+    return this.value ? this : new OptionalString(other);
+  }
+
+  orElse(other: string): string {
+    return this.value ? this.value : other;
+  }
+}
+
+function wrapError(value: string): string {
+  return value ? `Error: ${value}` : value;
+}
+
+function wrapParagraph(value: string): string {
+  return `<p>${value}</p>`;
+}
+
+function getMessage(options: PageOptions, job: JobState): string {
+  return new OptionalString(options.ok)
+    .or(wrapError(options.error))
+    .or(wrapError(job.error))
+    .or(job.message)
+    .orElse("");
+}
+
+type PageOptions = {
+  worlds: WorldStatus[];
+  ok?: string;
+  error?: string;
+};
+
+export function page(options: PageOptions): string {
+  const job = currentJob();
+  const message = wrapParagraph(escapeHtml(getMessage(options, job)));
   const list =
     options.worlds.length === 0
       ? "<p>No worlds saved yet.</p>"

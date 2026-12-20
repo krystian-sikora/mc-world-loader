@@ -130,7 +130,7 @@ Bun.serve({
   hostname,
   maxRequestBodySize: maxUploadBytes() + 1024 * 1024,
   async fetch(req) {
-    handleRequest(req);
+    return handleRequest(req);
   },
 });
 
