@@ -10,7 +10,7 @@ const world: WorldStatus = {
 };
 
 test("page escapes world names in text and form fields", () => {
-  const html = page({ worlds: [world] });
+  const html = page({ worlds: [world], job: {} });
   expect(html).toContain("say &lt;&quot;hi&quot;&gt;&amp;");
   expect(html).toContain('value="say &lt;&quot;hi&quot;&gt;&amp;"');
   expect(html).not.toContain("No worlds saved yet.");
@@ -21,16 +21,22 @@ test("page escapes world names in text and form fields", () => {
 });
 
 test("page shows an empty-state line when nothing is saved", () => {
-  const html = page({ worlds: [] });
+  const html = page({ worlds: [], job: {} });
   expect(html).toContain("<p>No worlds saved yet.</p>");
   expect(html).toContain("<p></p>");
   expect(html).not.toContain("<ul>");
 });
 
-test("an ok message wins over an error", () => {
-  const html = page({ worlds: [], ok: "Saved Cool.zip", error: "nope" });
+test("an ok message wins over an error and the current job", () => {
+  const html = page({
+    worlds: [],
+    ok: "Saved Cool.zip",
+    error: "nope",
+    job: { error: "Container minecraft-alpha is not managed by this app", message: "working" },
+  });
   expect(html).toContain("<p>Saved Cool.zip</p>");
   expect(html).not.toContain("Error:");
+  expect(html).not.toContain("working");
 });
 
 test("errors are labelled and escaped", () => {

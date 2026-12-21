@@ -45,10 +45,11 @@ type PageOptions = {
   worlds: WorldStatus[];
   ok?: string;
   error?: string;
+  job?: JobState;
 };
 
 export function page(options: PageOptions): string {
-  const job = currentJob();
+  const job = options.job ?? currentJob();
   const message = wrapParagraph(escapeHtml(getMessage(options, job)));
   const list =
     options.worlds.length === 0
