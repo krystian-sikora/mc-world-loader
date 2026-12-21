@@ -1,7 +1,9 @@
 import { mkdir, readdir, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 
-export const uploadDir = process.env.UPLOAD_DIR ?? "./data/worlds";
+export function uploadDir(): string {
+  return process.env.UPLOAD_DIR ?? "./data/worlds";
+}
 
 const DEFAULT_MAX_UPLOAD_BYTES = 2 * 1024 * 1024 * 1024;
 
@@ -29,19 +31,19 @@ export function isZipMagic(bytes: Uint8Array): boolean {
 }
 
 export async function ensureUploadDir(): Promise<void> {
-  await mkdir(uploadDir, { recursive: true });
+  await mkdir(uploadDir(), { recursive: true });
 }
 
 export async function saveZip(originalName: string, bytes: Uint8Array): Promise<string> {
   await ensureUploadDir();
   const filename = `${Date.now()}-${sanitizeZipName(originalName)}`;
-  await writeFile(join(uploadDir, filename), bytes);
+  await writeFile(join(uploadDir(), filename), bytes);
   return filename;
 }
 
 export async function listZips(): Promise<string[]> {
   await ensureUploadDir();
-  const names = await readdir(uploadDir);
+  const names = await readdir(uploadDir());
   return names
     .filter((name) => name.toLowerCase().endsWith(".zip"))
     .sort()

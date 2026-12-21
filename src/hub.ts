@@ -2,9 +2,17 @@ import { readFile, writeFile } from "node:fs/promises";
 import { restartContainer } from "./docker";
 import { containerName } from "./names";
 
-const velocityToml = process.env.VELOCITY_TOML ?? "/hub/velocity.toml";
-const autostopperConfig = process.env.AUTOSTOPPER_CONFIG ?? "/hub/autostopper.yml";
-const proxyContainer = process.env.PROXY_CONTAINER ?? "mc-proxy";
+function velocityTomlPath(): string {
+  return process.env.VELOCITY_TOML ?? "/hub/velocity.toml";
+}
+
+function autostopperConfigPath(): string {
+  return process.env.AUTOSTOPPER_CONFIG ?? "/hub/autostopper.yml";
+}
+
+function proxyContainerName(): string {
+  return process.env.PROXY_CONTAINER ?? "mc-proxy";
+}
 
 function hasVelocityServer(toml: string, name: string): boolean {
   const pattern = new RegExp(`^${name}\\s*=`, "m");
@@ -45,20 +53,22 @@ function addAutostopperServer(yaml: string, name: string): string {
 }
 
 export async function registerHubServer(name: string): Promise<boolean> {
-  const toml = await readFile(velocityToml, "utf8");
-  const yaml = await readFile(autostopperConfig, "utf8");
+  const tomlPath = velocityTomlPath();
+  const yamlPath = autostopperConfigPath();
+  const toml = await readFile(tomlPath, "utf8");
+  const yaml = await readFile(yamlPath, "utf8");
   const nextToml = addVelocityServer(toml, name);
   const nextYaml = addAutostopperServer(yaml, name);
   const changed = nextToml !== toml || nextYaml !== yaml;
 
   if (nextToml !== toml) {
-    await writeFile(velocityToml, nextToml);
+    await writeFile(tomlPath, nextToml);
   }
   if (nextYaml !== yaml) {
-    await writeFile(autostopperConfig, nextYaml);
+    await writeFile(yamlPath, nextYaml);
   }
   if (changed) {
-    await restartContainer(proxyContainer);
+    await restartContainer(proxyContainerName());
   }
   return changed;
 }

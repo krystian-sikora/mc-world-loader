@@ -1,7 +1,10 @@
 import http from "node:http";
 
-const SOCKET = process.env.DOCKER_SOCKET ?? "/var/run/docker.sock";
 export const LOADER_LABEL = "mc-world-loader";
+
+function dockerSocket(): string {
+  return process.env.DOCKER_SOCKET ?? "/var/run/docker.sock";
+}
 
 export type ContainerInfo = {
   Id: string;
@@ -22,7 +25,7 @@ function dockerRequest(method: string, path: string, body?: unknown): Promise<Do
   return new Promise((resolve, reject) => {
     const req = http.request(
       {
-        socketPath: SOCKET,
+        socketPath: dockerSocket(),
         path,
         method,
         headers: payload

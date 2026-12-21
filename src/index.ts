@@ -9,9 +9,6 @@ import {
 import { currentJob, listWorldStatuses, runWorld, stopWorld } from "./world-server";
 import { page } from "./page.ts";
 
-const port = Number(process.env.PORT ?? 3000);
-const hostname = process.env.HOST ?? "0.0.0.0";
-
 function redirect(location: string): Response {
   return new Response(null, {
     status: 303,
@@ -65,9 +62,7 @@ async function readZipField(req: Request): Promise<string | null> {
   }
 }
 
-await ensureUploadDir();
-
-async function handleRequest(req: Request): Promise<Response> {
+export async function handleRequest(req: Request): Promise<Response> {
   const url = new URL(req.url);
 
   if (req.method === "GET" && url.pathname === "/") {
@@ -125,14 +120,22 @@ async function handleRequest(req: Request): Promise<Response> {
   return new Response("Not found", { status: 404 });
 }
 
-Bun.serve({
-  port,
-  hostname,
-  maxRequestBodySize: maxUploadBytes() + 1024 * 1024,
-  async fetch(req) {
-    return handleRequest(req);
-  },
-});
+export function startServer(options?: { port?: number; hostname?: string }) {
+  const port = options?.port ?? Number(process.env.PORT ?? 3000);
+  const hostname = options?.hostname ?? process.env.HOST ?? "0.0.0.0";
+  return Bun.serve({
+    port,
+    hostname,
+    maxRequestBodySize: maxUploadBytes() + 1024 * 1024,
+    async fetch(req) {
+      return handleRequest(req);
+    },
+  });
+}
 
-console.log(`Listening on http://${hostname}:${port}`);
-console.log(`Saving zips to ${uploadDir}`);
+if (import.meta.main) {
+  await ensureUploadDir();
+  const server = startServer();
+  console.log(`Listening on http://${server.hostname}:${server.port}`);
+  console.log(`Saving zips to ${uploadDir()}`);
+}

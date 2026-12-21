@@ -1,0 +1,5 @@
+[test]
+preload = ["./tests/preload.ts"]
+# Each file gets a fresh module graph. Otherwise files that share a worker
+# see the mutable job state in src/world-server.ts.
+isolate = true
