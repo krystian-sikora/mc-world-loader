@@ -14,16 +14,20 @@ import { registerHubServer } from "./hub";
 import { containerName, serverNameForZip } from "./names";
 import { listZips, uploadDir } from "./storage";
 
-const image =
-  process.env.MINECRAFT_IMAGE ??
-  "itzg/minecraft-server@sha256:70ebeefec1a75836d28fba4fa16cd0724f2eb88178efa7a1ab49aa6578fd4441";
-const network = process.env.MINECRAFT_NETWORK ?? "minecraft_default";
-const hostUploadDir = process.env.HOST_UPLOAD_DIR ?? "/home/kuchi/code/mc-world-loader/data/worlds";
-const hostMinigamesDir = process.env.HOST_MINIGAMES_DIR ?? "/home/kuchi/game-servers/minigames";
-const minigamesDir = process.env.MINIGAMES_DIR ?? "/minigames";
-const secretFile = process.env.VELOCITY_SECRET_FILE ?? "/run/secrets/forwarding.secret";
-const memory = process.env.MINIGAME_MEMORY ?? "1280M";
-const version = process.env.MINIGAME_VERSION ?? "26.3";
+function settings() {
+  return {
+    image:
+      process.env.MINECRAFT_IMAGE ??
+      "itzg/minecraft-server@sha256:70ebeefec1a75836d28fba4fa16cd0724f2eb88178efa7a1ab49aa6578fd4441",
+    network: process.env.MINECRAFT_NETWORK ?? "minecraft_default",
+    hostUploadDir: process.env.HOST_UPLOAD_DIR ?? "/home/kuchi/code/mc-world-loader/data/worlds",
+    hostMinigamesDir: process.env.HOST_MINIGAMES_DIR ?? "/home/kuchi/game-servers/minigames",
+    minigamesDir: process.env.MINIGAMES_DIR ?? "/minigames",
+    secretFile: process.env.VELOCITY_SECRET_FILE ?? "/run/secrets/forwarding.secret",
+    memory: process.env.MINIGAME_MEMORY ?? "1280M",
+    version: process.env.MINIGAME_VERSION ?? "26.3",
+  };
+}
 
 export type WorldStatus = {
   zip: string;
@@ -55,11 +59,11 @@ function rconPassword(): string {
 }
 
 function dataDir(serverName: string): string {
-  return join(minigamesDir, serverName, "data");
+  return join(settings().minigamesDir, serverName, "data");
 }
 
 function hostDataDir(serverName: string): string {
-  return join(hostMinigamesDir, serverName, "data");
+  return join(settings().hostMinigamesDir, serverName, "data");
 }
 
 async function exists(path: string): Promise<boolean> {
@@ -106,6 +110,7 @@ function enableVelocity(yaml: string, secret: string): string {
 }
 
 async function ensureContainer(zip: string, serverName: string): Promise<void> {
+  const cfg = settings();
   const name = containerName(serverName);
   const existing = await inspectContainer(name);
   if (existing) {
@@ -118,19 +123,19 @@ async function ensureContainer(zip: string, serverName: string): Promise<void> {
   await mkdir(dataDir(serverName), { recursive: true });
   await createContainer({
     name,
-    image,
+    image: cfg.image,
     env: [
       "EULA=TRUE",
       "TYPE=PAPER",
-      `VERSION=${version}`,
+      `VERSION=${cfg.version}`,
       "ONLINE_MODE=false",
       "ENABLE_RCON=true",
       `RCON_PASSWORD=${rconPassword()}`,
-      `MEMORY=${memory}`,
+      `MEMORY=${cfg.memory}`,
       `WORLD=/worlds/${zip}`,
     ],
-    binds: [`${hostDataDir(serverName)}:/data`, `${hostUploadDir}:/worlds:ro`],
-    network,
+    binds: [`${hostDataDir(serverName)}:/data`, `${cfg.hostUploadDir}:/worlds:ro`],
+    network: cfg.network,
     alias: serverName,
     labels: {
       [LOADER_LABEL]: "1",
@@ -159,7 +164,7 @@ async function ensureVelocityForwarding(serverName: string): Promise<void> {
   });
   await stopContainer(name);
 
-  const secret = (await readFile(secretFile, "utf8")).trim();
+  const secret = (await readFile(settings().secretFile, "utf8")).trim();
   const yaml = await readFile(configPath, "utf8");
   await writeFile(configPath, enableVelocity(yaml, secret));
 }
@@ -263,5 +268,5 @@ export async function stopWorld(zip: string): Promise<void> {
 }
 
 export function worldsReady(): boolean {
-  return Boolean(process.env.MC_RCON_PASSWORD) && uploadDir.length > 0;
+  return Boolean(process.env.MC_RCON_PASSWORD) && uploadDir().length > 0;
 }

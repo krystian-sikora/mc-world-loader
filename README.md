@@ -33,3 +33,13 @@ Stop leaves the container in place so AutoStopper can wake it later.
 ## Local Bun (optional)
 
 World deploy needs the Docker socket and the hub mounts from `docker-compose.yml`. Prefer Docker.
+
+## Tests
+
+The suite covers uploads, the page, world names, hub registration, and run/stop. It talks to a fake Docker socket, so it does not start Paper or edit the live hub.
+
+GitHub Actions runs it on every push to `main` and every pull request. Line coverage of `src/` has to stay at or above 98%, and every function in `src/` has to be called.
+
+```bash
+npm run test:docker
+```

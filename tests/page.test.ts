@@ -1,0 +1,40 @@
+import { expect, test } from "bun:test";
+import { page } from "../src/page";
+import type { WorldStatus } from "../src/world-server";
+
+const world: WorldStatus = {
+  zip: `say <"hi">&`,
+  serverName: "alpha",
+  container: "minecraft-alpha",
+  state: "running",
+};
+
+test("page escapes world names in text and form fields", () => {
+  const html = page({ worlds: [world] });
+  expect(html).toContain("say &lt;&quot;hi&quot;&gt;&amp;");
+  expect(html).toContain('value="say &lt;&quot;hi&quot;&gt;&amp;"');
+  expect(html).not.toContain("No worlds saved yet.");
+  expect(html).toContain('action="/run"');
+  expect(html).toContain('action="/stop"');
+  expect(html).toContain("alpha");
+  expect(html).toContain("running");
+});
+
+test("page shows an empty-state line when nothing is saved", () => {
+  const html = page({ worlds: [] });
+  expect(html).toContain("<p>No worlds saved yet.</p>");
+  expect(html).toContain("<p></p>");
+  expect(html).not.toContain("<ul>");
+});
+
+test("an ok message wins over an error", () => {
+  const html = page({ worlds: [], ok: "Saved Cool.zip", error: "nope" });
+  expect(html).toContain("<p>Saved Cool.zip</p>");
+  expect(html).not.toContain("Error:");
+});
+
+test("errors are labelled and escaped", () => {
+  const html = page({ worlds: [], error: "<b>bad</b>" });
+  expect(html).toContain("<p>Error: &lt;b&gt;bad&lt;/b&gt;</p>");
+  expect(html).not.toContain("<b>bad</b>");
+});
