@@ -22,6 +22,7 @@ export const styles = `
 body {
   margin: 0;
   min-height: 100vh;
+  padding: 2rem 0;
   background:
     linear-gradient(180deg, rgba(0, 0, 0, 0.28), rgba(0, 0, 0, 0.5)),
     repeating-linear-gradient(
@@ -35,6 +36,6 @@ body {
 
 .mc-page {
   width: min(42rem, calc(100% - 2rem));
-  margin: 2rem auto;
+  margin-inline: auto;
 }
 `.trim();
