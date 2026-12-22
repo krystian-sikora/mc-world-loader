@@ -2,6 +2,16 @@
 
 Minimal TypeScript + Bun web app. Upload a Minecraft world `.zip`, save it on disk, and run one Paper container per zip behind the hub.
 
+The page UI lives in the `packages/mc-ui` workspace package. It returns HTML helpers and inlines its stylesheet in the document, so the app can import `mc-ui` now and extract that folder later. Open http://localhost:3000/components to see every registered component.
+
+## Add a component
+
+1. Create `packages/mc-ui/src/components/<name>.ts`. Export `title`, `styles`, `example()`, and the render function. Escape any text that came from a user or a file name.
+2. Import that module in `packages/mc-ui/src/registry.ts` and add it to `registry`. The catalog and the inlined stylesheet pick it up from there.
+3. Re-export the render function from `packages/mc-ui/src/index.ts`.
+4. Add `packages/mc-ui/tests/<name>.test.ts`. Coverage requires every exported function to be called.
+5. Use the new helper from `src/page.ts` when the upload page should show it.
+
 ## Run with Docker
 
 ```bash
@@ -36,9 +46,9 @@ World deploy needs the Docker socket and the hub mounts from `docker-compose.yml
 
 ## Tests
 
-The suite covers uploads, the page, world names, hub registration, and run/stop. It talks to a fake Docker socket, so it does not start Paper or edit the live hub.
+The suite covers uploads, the page, the `mc-ui` helpers, world names, hub registration, and run/stop. It talks to a fake Docker socket, so it does not start Paper or edit the live hub.
 
-GitHub Actions runs it on every push to `main` and every pull request. Line coverage of `src/` has to stay at or above 98%, and every function in `src/` has to be called.
+GitHub Actions runs it on every push to `main` and every pull request. Line coverage of `src/` and `packages/` has to stay at or above 98%, and every function in those folders has to be called.
 
 ```bash
 npm run test:docker

@@ -59,7 +59,7 @@ test("a second world action is rejected while one is running", async () => {
   await expect(second).rejects.toThrow("Another world action is already running");
   await expect(first).rejects.toThrow("Unknown zip");
   expect(currentJob()).toEqual({ zip: "missing.zip", action: "run", error: "Unknown zip" });
-  expect(page({ worlds: [] })).toContain("<p>Error: Unknown zip</p>");
+  expect(page({ worlds: [] })).toContain("Error: Unknown zip");
 });
 
 test("runWorld creates the Paper container, registers the hub, and starts it", async () => {

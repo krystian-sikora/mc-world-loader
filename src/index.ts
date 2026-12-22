@@ -1,3 +1,4 @@
+import { catalogPage } from "mc-ui";
 import {
   ensureUploadDir,
   isZipMagic,
@@ -75,6 +76,12 @@ export async function handleRequest(req: Request): Promise<Response> {
       }),
       { headers: { "Content-Type": "text/html; charset=utf-8" } },
     );
+  }
+
+  if (req.method === "GET" && url.pathname === "/components") {
+    return new Response(catalogPage(), {
+      headers: { "Content-Type": "text/html; charset=utf-8" },
+    });
   }
 
   if (req.method === "GET" && url.pathname === "/status") {
