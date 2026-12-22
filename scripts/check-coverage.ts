@@ -32,12 +32,12 @@ for (const line of text.split("\n")) {
 const lineCoverage = linesFound === 0 ? 0 : (linesHit / linesFound) * 100;
 const functionCoverage = functionsFound === 0 ? 0 : (functionsHit / functionsFound) * 100;
 console.log(
-  `src coverage: ${lineCoverage.toFixed(2)}% lines (${linesHit}/${linesFound}), ${functionCoverage.toFixed(2)}% functions (${functionsHit}/${functionsFound})`,
+  `source coverage: ${lineCoverage.toFixed(2)}% lines (${linesHit}/${linesFound}), ${functionCoverage.toFixed(2)}% functions (${functionsHit}/${functionsFound})`,
 );
 
 if (lineCoverage < minimumLineCoverage || functionsHit !== functionsFound) {
   console.error(
-    `src coverage must stay at or above ${minimumLineCoverage}% lines and 100% functions`,
+    `source coverage must stay at or above ${minimumLineCoverage}% lines and 100% functions`,
   );
   process.exit(1);
 }

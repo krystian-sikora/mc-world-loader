@@ -1,6 +1,9 @@
 {
   "name": "mc-world-loader",
   "private": true,
+  "workspaces": [
+    "packages/*"
+  ],
   "type": "module",
   "scripts": {
     "dev": "bun --hot src/index.ts",
@@ -11,6 +14,9 @@
     "fmt:check": "oxfmt --check",
     "test": "bun test --isolate --coverage --coverage-reporter=text --coverage-reporter=lcov && bun scripts/check-coverage.ts",
     "test:docker": "docker run --rm --user \"$(id -u):$(id -g)\" -e HOME=/tmp --entrypoint sh -v \"$PWD\":/app -w /app mc-world-loader-web:latest -c \"bun test --isolate --coverage --coverage-reporter=text --coverage-reporter=lcov && bun scripts/check-coverage.ts\""
+  },
+  "dependencies": {
+    "mc-ui": "*"
   },
   "devDependencies": {
     "oxfmt": "^0.83.0",

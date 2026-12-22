@@ -1,13 +1,18 @@
+import {
+  button,
+  fileField,
+  form,
+  heading,
+  hiddenField,
+  htmlDocument,
+  list,
+  listItem,
+  panel,
+  paragraph,
+  row,
+  rowText,
+} from "mc-ui";
 import { currentJob, WorldStatus, JobState } from "./world-server.ts";
-
-function escapeHtml(value: string): string {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#39;");
-}
 
 class OptionalString {
   value: string;
@@ -29,16 +34,22 @@ function wrapError(value: string): string {
   return value ? `Error: ${value}` : value;
 }
 
-function wrapParagraph(value: string): string {
-  return `<p>${value}</p>`;
-}
-
 function getMessage(options: PageOptions, job: JobState): string {
   return new OptionalString(options.ok)
     .or(wrapError(options.error))
     .or(wrapError(job.error))
     .or(job.message)
     .orElse("");
+}
+
+function messageTone(options: PageOptions, job: JobState): "info" | "ok" | "error" {
+  if (options.ok) {
+    return "ok";
+  }
+  if (options.error || job.error) {
+    return "error";
+  }
+  return "info";
 }
 
 type PageOptions = {
@@ -50,49 +61,51 @@ type PageOptions = {
 
 export function page(options: PageOptions): string {
   const job = options.job ?? currentJob();
-  const message = wrapParagraph(escapeHtml(getMessage(options, job)));
-  const list =
+  const message = getMessage(options, job);
+  const worlds =
     options.worlds.length === 0
-      ? "<p>No worlds saved yet.</p>"
-      : `<ul>${options.worlds
-          .map((world) => {
-            const zip = escapeHtml(world.zip);
-            return `<li>
-        ${zip}
-        — ${escapeHtml(world.serverName)}
-        — ${escapeHtml(world.state)}
-        <form method="post" action="/run">
-          <input type="hidden" name="zip" value="${zip}">
-          <button type="submit">Run</button>
-        </form>
-        <form method="post" action="/stop">
-          <input type="hidden" name="zip" value="${zip}">
-          <button type="submit">Stop</button>
-        </form>
-      </li>`;
-          })
-          .join("")}</ul>`;
+      ? paragraph("No worlds saved yet.")
+      : list(
+          options.worlds.map((world) =>
+            listItem(
+              row(
+                rowText(`${world.zip} — ${world.serverName} — ${world.state}`) +
+                  form({
+                    action: "/run",
+                    children:
+                      hiddenField({ name: "zip", value: world.zip }) +
+                      button({ label: "Run", type: "submit" }),
+                  }) +
+                  form({
+                    action: "/stop",
+                    children:
+                      hiddenField({ name: "zip", value: world.zip }) +
+                      button({ label: "Stop", type: "submit" }),
+                  }),
+              ),
+            ),
+          ),
+        );
 
-  return `<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <title>Minecraft world upload</title>
-</head>
-<body>
-  <h1>Minecraft world upload</h1>
-  ${message}
-  <form method="post" action="/upload" enctype="multipart/form-data">
-    <p>
-      <label for="world">World zip</label>
-      <input id="world" type="file" name="world" accept=".zip,application/zip" required>
-    </p>
-    <p>
-      <button type="submit">Upload</button>
-    </p>
-  </form>
-  <h2>Saved worlds</h2>
-  ${list}
-</body>
-</html>`;
+  return htmlDocument({
+    title: "Minecraft world upload",
+    body: panel(
+      heading({ text: "Minecraft world upload" }) +
+        paragraph(message, { tone: messageTone(options, job) }) +
+        form({
+          action: "/upload",
+          enctype: "multipart/form-data",
+          children:
+            fileField({
+              id: "world",
+              name: "world",
+              label: "World zip",
+              accept: ".zip,application/zip",
+              required: true,
+            }) + button({ label: "Upload", type: "submit" }),
+        }) +
+        heading({ level: 2, text: "Saved worlds" }) +
+        worlds,
+    ),
+  });
 }

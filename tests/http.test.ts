@@ -64,13 +64,23 @@ test("GET / returns the upload page", async () => {
   expect(html).toContain("No worlds saved yet.");
 });
 
+test("GET /components returns the mc-ui catalog", async () => {
+  const response = await fetch(`${base}/components`);
+  expect(response.status).toBe(200);
+  expect(response.headers.get("content-type")).toContain("text/html");
+  const html = await response.text();
+  expect(html).toContain("mc-ui components");
+  expect(html).toContain("Button");
+  expect(html).toContain("<style>");
+});
+
 test("status and error query values are rendered into the page", async () => {
   const ok = await fetch(`${base}/?ok=${encodeURIComponent("Saved Cool.zip")}`);
-  expect(await ok.text()).toContain("<p>Saved Cool.zip</p>");
+  expect(await ok.text()).toContain("Saved Cool.zip");
 
   const error = await fetch(`${base}/?error=${encodeURIComponent("<script>")}`);
   const html = await error.text();
-  expect(html).toContain("<p>Error: &lt;script&gt;</p>");
+  expect(html).toContain("Error: &lt;script&gt;");
   expect(html).not.toContain("<script>");
 });
 
