@@ -1,78 +1,189 @@
-import { mkdir, readFile, writeFile, access } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   containerLogs,
   createContainer,
   inspectContainer,
   isOwnedLoaderContainer,
-  listLoaderContainers,
   LOADER_LABEL,
+  removeContainer,
   startContainer,
   stopContainer,
 } from "./docker";
-import { registerHubServer } from "./hub";
-import { containerName, serverNameForZip } from "./names";
-import { listZips, uploadDir } from "./storage";
+import { containerName, volumeName } from "./names";
+import {
+  loadPlugins,
+  type DeploymentChanges,
+  type LoaderPlugin,
+  type ServerOps,
+  type WorldRef,
+} from "./plugins";
+import { allocateDirectPort, listWorlds, worldForZip, type WorldRecord } from "./registry";
+import {
+  copyWorldIntoContainer,
+  readServerFile,
+  waitForServerFile,
+  writeServerFile,
+} from "./server-files";
+import { uploadDir } from "./storage";
+
+const SPEC_LABEL = "mc-world-loader.spec";
+
+export type WorldStatus = {
+  zip: string;
+  id: string;
+  serverName: string;
+  container: string;
+  state: string;
+  directPort?: number;
+  address?: string;
+  job?: JobState;
+};
+
+export type JobState = {
+  zip: string;
+  action?: "run" | "stop";
+  message?: string;
+  error?: string;
+};
+
+const jobs = new Map<string, JobState>();
+const locks = new Set<string>();
+
+function numberSetting(name: string, fallback: number): number {
+  const raw = process.env[name];
+  const parsed = raw === undefined || raw === "" ? Number.NaN : Number(raw);
+  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : fallback;
+}
 
 function settings() {
   return {
     image:
       process.env.MINECRAFT_IMAGE ??
       "itzg/minecraft-server@sha256:70ebeefec1a75836d28fba4fa16cd0724f2eb88178efa7a1ab49aa6578fd4441",
-    network: process.env.MINECRAFT_NETWORK ?? "minecraft_default",
-    hostUploadDir: process.env.HOST_UPLOAD_DIR ?? "/home/kuchi/code/mc-world-loader/data/worlds",
-    hostMinigamesDir: process.env.HOST_MINIGAMES_DIR ?? "/home/kuchi/game-servers/minigames",
-    minigamesDir: process.env.MINIGAMES_DIR ?? "/minigames",
-    secretFile: process.env.VELOCITY_SECRET_FILE ?? "/run/secrets/forwarding.secret",
-    memory: process.env.MINIGAME_MEMORY ?? "1280M",
-    version: process.env.MINIGAME_VERSION ?? "26.3",
+    version: process.env.MC_VERSION ?? "26.3",
+    memory: process.env.MC_MEMORY ?? "1280M",
+    portStart: numberSetting("MC_PORT_START", 25565),
+    portCount: numberSetting("MC_PORT_COUNT", 100),
+    advertiseHost: process.env.MC_ADVERTISE_HOST ?? "localhost",
   };
 }
 
-export type WorldStatus = {
-  zip: string;
-  serverName: string;
-  container: string;
-  state: string;
-};
-
-export type JobState = {
-  zip?: string;
-  action?: "run" | "stop";
-  message?: string;
-  error?: string;
-};
-
-let job: JobState = {};
-let busy = false;
-
-export function currentJob(): JobState {
-  return job;
+export function currentJob(zip: string): JobState | undefined {
+  return jobs.get(zip);
 }
 
-function rconPassword(): string {
-  const password = process.env.MC_RCON_PASSWORD;
-  if (!password) {
-    throw new Error("MC_RCON_PASSWORD is not set");
+function worldRef(world: WorldRecord): WorldRef {
+  return {
+    id: world.id,
+    zip: world.zip,
+    serverName: world.serverName,
+    containerName: containerName(world.serverName),
+    directPort: world.directPort,
+  };
+}
+
+type DeploymentPlan = {
+  changes: DeploymentChanges;
+  direct: boolean;
+  world: WorldRecord;
+};
+
+function mergeChanges(target: DeploymentChanges, next: DeploymentChanges): DeploymentChanges {
+  return {
+    env: { ...target.env, ...next.env },
+    labels: { ...target.labels, ...next.labels },
+    network: next.network ?? target.network,
+    publishHostPort:
+      target.publishHostPort === false || next.publishHostPort === false
+        ? false
+        : next.publishHostPort,
+  };
+}
+
+async function planDeployment(
+  world: WorldRecord,
+  plugins: LoaderPlugin[],
+): Promise<DeploymentPlan> {
+  let changes: DeploymentChanges = {};
+  for (const plugin of plugins) {
+    changes = mergeChanges(changes, await plugin.configure(worldRef(world)));
   }
-  return password;
+  const direct = changes.publishHostPort !== false;
+  const cfg = settings();
+  const planned = direct
+    ? await allocateDirectPort(world.zip, cfg.portStart, cfg.portCount)
+    : world;
+  return { changes, direct, world: planned };
 }
 
-function dataDir(serverName: string): string {
-  return join(settings().minigamesDir, serverName, "data");
+function containerSpec(plan: DeploymentPlan) {
+  const cfg = settings();
+  const world = plan.world;
+  const env: Record<string, string> = {
+    EULA: "TRUE",
+    TYPE: "PAPER",
+    VERSION: cfg.version,
+    ONLINE_MODE: "true",
+    MEMORY: cfg.memory,
+    WORLD: `/worlds/${world.zip}`,
+    ...plan.changes.env,
+  };
+  const labels: Record<string, string> = {
+    ...plan.changes.labels,
+    [LOADER_LABEL]: "1",
+    "mc-world-loader.id": world.id,
+    "mc-world-loader.zip": world.zip,
+    "mc-world-loader.name": world.serverName,
+  };
+  const mounts = [{ source: volumeName(world.id), target: "/data" }];
+  const portBindings =
+    plan.direct && world.directPort !== undefined
+      ? { "25565/tcp": [{ HostIp: "0.0.0.0", HostPort: String(world.directPort) }] }
+      : undefined;
+  const fingerprint = createHash("sha256")
+    .update(
+      JSON.stringify({
+        image: cfg.image,
+        env,
+        labels,
+        mounts,
+        network: plan.changes.network ?? null,
+        portBindings: portBindings ?? null,
+        alias: world.serverName,
+      }),
+    )
+    .digest("hex");
+  labels[SPEC_LABEL] = fingerprint;
+  return {
+    name: containerName(world.serverName),
+    image: cfg.image,
+    env: Object.entries(env).map(([key, value]) => `${key}=${value}`),
+    labels,
+    mounts,
+    network: plan.changes.network,
+    alias: world.serverName,
+    portBindings,
+  };
 }
 
-function hostDataDir(serverName: string): string {
-  return join(settings().hostMinigamesDir, serverName, "data");
-}
-
-async function exists(path: string): Promise<boolean> {
-  try {
-    await access(path);
-    return true;
-  } catch {
+async function reconcileContainer(spec: ReturnType<typeof containerSpec>): Promise<boolean> {
+  const existing = await inspectContainer(spec.name);
+  if (existing && !isOwnedLoaderContainer(existing)) {
+    throw new Error(`Container ${spec.name} exists and is not managed by this app`);
+  }
+  if (existing && existing.Labels[SPEC_LABEL] === spec.labels[SPEC_LABEL]) {
     return false;
   }
+  if (existing) {
+    if (existing.State === "running") {
+      await stopContainer(spec.name);
+    }
+    await removeContainer(spec.name);
+  }
+  await createContainer(spec);
+  return true;
 }
 
 async function waitFor(
@@ -90,172 +201,91 @@ async function waitFor(
   throw new Error(`Timed out waiting for ${label}`);
 }
 
-function velocityEnabled(yaml: string): boolean {
-  return /velocity:\n(?:    .*\n)*?    enabled:\s*true/.test(yaml);
-}
-
-function enableVelocity(yaml: string, secret: string): string {
-  const block = [
-    "  velocity:",
-    "    enabled: true",
-    "    online-mode: false",
-    `    secret: '${secret.replaceAll("'", "''")}'`,
-    "",
-  ].join("\n");
-
-  if (/^  velocity:\n(?:    .*\n)*/m.test(yaml)) {
-    return yaml.replace(/^  velocity:\n(?:    .*\n)*/m, block);
-  }
-  throw new Error("paper-global.yml is missing a velocity section");
-}
-
-async function ensureContainer(zip: string, serverName: string): Promise<void> {
-  const cfg = settings();
-  const name = containerName(serverName);
-  const existing = await inspectContainer(name);
-  if (existing) {
-    if (!isOwnedLoaderContainer(existing)) {
-      throw new Error(`Container ${name} exists and is not managed by this app`);
-    }
-    return;
-  }
-
-  await mkdir(dataDir(serverName), { recursive: true });
-  await createContainer({
-    name,
-    image: cfg.image,
-    env: [
-      "EULA=TRUE",
-      "TYPE=PAPER",
-      `VERSION=${cfg.version}`,
-      "ONLINE_MODE=false",
-      "ENABLE_RCON=true",
-      `RCON_PASSWORD=${rconPassword()}`,
-      `MEMORY=${cfg.memory}`,
-      `WORLD=/worlds/${zip}`,
-    ],
-    binds: [`${hostDataDir(serverName)}:/data`, `${cfg.hostUploadDir}:/worlds:ro`],
-    network: cfg.network,
-    alias: serverName,
-    labels: {
-      [LOADER_LABEL]: "1",
-      "mc-world-loader.zip": zip,
-      "mc-world-loader.name": serverName,
-    },
-  });
-}
-
-async function ensureVelocityForwarding(serverName: string): Promise<void> {
-  const name = containerName(serverName);
-  const configPath = join(dataDir(serverName), "config", "paper-global.yml");
-
-  if (await exists(configPath)) {
-    const current = await readFile(configPath, "utf8");
-    if (velocityEnabled(current)) {
-      return;
-    }
-  }
-
-  await startContainer(name);
-  await waitFor(`${name} paper-global.yml`, 8 * 60 * 1000, async () => exists(configPath));
-  await waitFor(`${name} first boot`, 8 * 60 * 1000, async () => {
-    const logs = await containerLogs(name);
-    return logs.includes("Done (");
-  });
-  await stopContainer(name);
-
-  const secret = (await readFile(settings().secretFile, "utf8")).trim();
-  const yaml = await readFile(configPath, "utf8");
-  await writeFile(configPath, enableVelocity(yaml, secret));
-}
-
-async function stopOtherLoaderWorlds(keepContainer: string): Promise<void> {
-  const containers = await listLoaderContainers();
-  for (const container of containers) {
-    const raw = container.Names[0] ?? "";
-    const name = raw.replace(/^\//, "");
-    if (name !== keepContainer && container.State === "running") {
-      await stopContainer(name);
-    }
-  }
-}
-
-async function waitUntilReady(serverName: string): Promise<void> {
-  const name = containerName(serverName);
+export async function waitUntilReady(name: string): Promise<void> {
   await waitFor(`${name} ready`, 8 * 60 * 1000, async () => {
     const info = await inspectContainer(name);
     if (!info || info.State !== "running") {
       return false;
     }
-    const logs = await containerLogs(name);
-    return logs.includes("Done (");
+    return (await containerLogs(name)).includes("Done (");
   });
 }
 
-export async function listWorldStatuses(): Promise<WorldStatus[]> {
-  const zips = await listZips();
-  const statuses: WorldStatus[] = [];
-  for (const zip of zips) {
-    const serverName = serverNameForZip(zip, zips);
-    const container = containerName(serverName);
-    const info = await inspectContainer(container);
-    statuses.push({
-      zip,
-      serverName,
-      container,
-      state: info?.State ?? "missing",
-    });
-  }
-  return statuses;
+function serverOps(world: WorldRecord): ServerOps {
+  const name = containerName(world.serverName);
+  return {
+    readFile: (relativePath) => readServerFile(name, relativePath),
+    writeFile: (relativePath, contents) => writeServerFile(name, relativePath, contents),
+    waitForFile: (relativePath, timeoutMs) => waitForServerFile(name, relativePath, timeoutMs),
+    start: () => startContainer(name),
+    stop: () => stopContainer(name),
+    waitUntilReady: () => waitUntilReady(name),
+  };
 }
 
-async function withLock(action: "run" | "stop", zip: string, work: () => Promise<void>) {
-  if (busy) {
-    throw new Error("Another world action is already running");
+async function withWorldLock(
+  world: WorldRecord,
+  action: "run" | "stop",
+  work: () => Promise<void>,
+): Promise<void> {
+  if (locks.has(world.id)) {
+    throw new Error(`Another action is already running for ${world.serverName}`);
   }
-  busy = true;
-  job = { zip, action, message: `${action} ${zip}` };
+  locks.add(world.id);
+  jobs.set(world.zip, { zip: world.zip, action, message: `${action} ${world.zip}` });
   try {
     await work();
-    job = { zip, action, message: `${action} finished` };
+    jobs.set(world.zip, { zip: world.zip, action, message: `${action} finished` });
   } catch (error) {
     const message = error instanceof Error ? error.message : "World action failed";
-    job = { zip, action, error: message };
+    jobs.set(world.zip, { zip: world.zip, action, error: message });
     throw error;
   } finally {
-    busy = false;
+    locks.delete(world.id);
   }
 }
 
 export async function runWorld(zip: string): Promise<void> {
-  await withLock("run", zip, async () => {
-    const zips = await listZips();
-    if (!zips.includes(zip)) {
-      throw new Error("Unknown zip");
+  const found = await worldForZip(zip);
+  await withWorldLock(found, "run", async () => {
+    const plugins = loadPlugins();
+    const plan = await planDeployment(found, plugins);
+    const world = plan.world;
+    const spec = containerSpec(plan);
+    jobs.set(zip, { zip, action: "run", message: `Preparing ${world.serverName}` });
+
+    const created = await reconcileContainer(spec);
+    if (created) {
+      try {
+        const bytes = await readFile(join(uploadDir(), zip));
+        await copyWorldIntoContainer(spec.name, zip, new Uint8Array(bytes));
+      } catch (error) {
+        await removeContainer(spec.name);
+        throw error;
+      }
     }
-    const serverName = serverNameForZip(zip, zips);
-    job = { zip, action: "run", message: `Creating ${serverName}` };
-    await ensureContainer(zip, serverName);
-    job = { zip, action: "run", message: `Preparing Velocity for ${serverName}` };
-    await ensureVelocityForwarding(serverName);
-    job = { zip, action: "run", message: `Registering ${serverName} with the hub` };
-    await registerHubServer(serverName);
-    job = { zip, action: "run", message: `Stopping other launcher worlds` };
-    await stopOtherLoaderWorlds(containerName(serverName));
-    job = { zip, action: "run", message: `Starting ${serverName}` };
-    await startContainer(containerName(serverName));
-    await waitUntilReady(serverName);
+
+    for (const plugin of plugins) {
+      if (plugin.prepare) {
+        jobs.set(zip, {
+          zip,
+          action: "run",
+          message: `Preparing ${world.serverName} with ${plugin.name}`,
+        });
+        await plugin.prepare(worldRef(world), serverOps(world));
+      }
+    }
+
+    jobs.set(zip, { zip, action: "run", message: `Starting ${world.serverName}` });
+    await startContainer(spec.name);
+    await waitUntilReady(spec.name);
   });
 }
 
 export async function stopWorld(zip: string): Promise<void> {
-  await withLock("stop", zip, async () => {
-    const zips = await listZips();
-    if (!zips.includes(zip)) {
-      throw new Error("Unknown zip");
-    }
-    const serverName = serverNameForZip(zip, zips);
-    const name = containerName(serverName);
+  const world = await worldForZip(zip);
+  await withWorldLock(world, "stop", async () => {
+    const name = containerName(world.serverName);
     const info = await inspectContainer(name);
     if (!info) {
       return;
@@ -267,6 +297,37 @@ export async function stopWorld(zip: string): Promise<void> {
   });
 }
 
-export function worldsReady(): boolean {
-  return Boolean(process.env.MC_RCON_PASSWORD) && uploadDir().length > 0;
+export async function listWorldStatuses(): Promise<WorldStatus[]> {
+  const worlds = await listWorlds();
+  const plugins = loadPlugins();
+  const cfg = settings();
+  const statuses: WorldStatus[] = [];
+  for (const world of worlds) {
+    let direct = true;
+    for (const plugin of plugins) {
+      const changes = await plugin.configure(worldRef(world));
+      if (changes.publishHostPort === false) {
+        direct = false;
+      }
+    }
+    const name = containerName(world.serverName);
+    const info = await inspectContainer(name);
+    const status: WorldStatus = {
+      zip: world.zip,
+      id: world.id,
+      serverName: world.serverName,
+      container: name,
+      state: info?.State ?? "missing",
+    };
+    if (direct && world.directPort !== undefined) {
+      status.directPort = world.directPort;
+      status.address = `${cfg.advertiseHost}:${world.directPort}`;
+    }
+    const job = jobs.get(world.zip);
+    if (job) {
+      status.job = job;
+    }
+    statuses.push(status);
+  }
+  return statuses;
 }

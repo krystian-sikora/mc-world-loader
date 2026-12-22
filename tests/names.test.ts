@@ -1,5 +1,12 @@
 import { expect, test } from "bun:test";
-import { assignServerNames, containerName, serverNameForZip, slugify, zipStem } from "../src/names";
+import {
+  allocateServerName,
+  containerName,
+  initialUsedNames,
+  slugify,
+  volumeName,
+  zipStem,
+} from "../src/names";
 
 test("zipStem strips one numeric prefix and the extension", () => {
   expect(zipStem("1797687558529-speed-builders-52860.zip")).toBe("speed-builders-52860");
@@ -15,29 +22,15 @@ test("slugify lowercases and falls back when nothing remains", () => {
   expect(slugify("!!!")).toBe("world");
 });
 
-test("assignServerNames reserves hub names and numbers later duplicates", () => {
-  const names = assignServerNames(["2-parkour.zip", "hub.zip", "1-parkour.zip", "!!!.zip"]);
-  expect(names.get("hub.zip")).toBe("hub-2");
-  expect(names.get("1-parkour.zip")).toBe("parkour-2");
-  expect(names.get("2-parkour.zip")).toBe("parkour-3");
-  expect(names.get("!!!.zip")).toBe("world");
+test("allocated names avoid reserved and already assigned names forever", () => {
+  const used = initialUsedNames();
+  expect(allocateServerName("hub.zip", used)).toBe("hub-2");
+  expect(allocateServerName("1-parkour.zip", used)).toBe("parkour-2");
+  expect(allocateServerName("2-parkour.zip", used)).toBe("parkour-3");
+  expect(allocateServerName("!!!.zip", used)).toBe("world");
 });
 
-test("assignServerNames uses filename sort, not input order", () => {
-  const forward = assignServerNames(["10-a.zip", "2-a.zip"]);
-  const backward = assignServerNames(["2-a.zip", "10-a.zip"]);
-  expect(forward.get("10-a.zip")).toBe("a");
-  expect(forward.get("2-a.zip")).toBe("a-2");
-  expect([...backward.entries()]).toEqual([...forward.entries()]);
-});
-
-test("serverNameForZip agrees with assignServerNames and rejects unknown files", () => {
-  const zips = ["100-Alpha.zip", "200-Alpha.zip"];
-  expect(serverNameForZip("100-Alpha.zip", zips)).toBe("alpha");
-  expect(serverNameForZip("200-Alpha.zip", zips)).toBe("alpha-2");
-  expect(() => serverNameForZip("missing.zip", zips)).toThrow("Unknown zip: missing.zip");
-});
-
-test("containerName prefixes the server name", () => {
+test("container and volume names are derived from stable identity", () => {
   expect(containerName("alpha")).toBe("minecraft-alpha");
+  expect(volumeName("abc-123")).toBe("mc-world-loader-abc-123");
 });

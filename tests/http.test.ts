@@ -3,8 +3,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { LOADER_LABEL } from "../src/docker";
 import { startServer } from "../src/index";
-import { currentJob } from "../src/world-server";
-import { createFixture, writePaperConfig, VELOCITY_ENABLED_YAML, type Fixture } from "./fixture";
+import { createFixture, type Fixture } from "./fixture";
 
 let fx: Fixture;
 let server: ReturnType<typeof startServer>;
@@ -39,20 +38,25 @@ async function postForm(path: string, fields: Record<string, string | File>): Pr
   return fetch(`${base}${path}`, { method: "POST", body: form, redirect: "manual" });
 }
 
-async function waitForJob(message: string): Promise<void> {
+async function waitForJob(zip: string, message: string): Promise<void> {
   const deadline = Date.now() + 3000;
+  let last: unknown;
   while (Date.now() < deadline) {
     const response = await fetch(`${base}/status`);
-    const body = (await response.json()) as { job: { message?: string; error?: string } };
-    if (body.job.error) {
-      throw new Error(body.job.error);
+    const body = (await response.json()) as {
+      worlds: Array<{ zip: string; job?: { message?: string; error?: string } }>;
+    };
+    last = body.worlds.find((world) => world.zip === zip)?.job;
+    const job = last as { message?: string; error?: string } | undefined;
+    if (job?.error) {
+      throw new Error(job.error);
     }
-    if (body.job.message === message) {
+    if (job?.message === message) {
       return;
     }
     await Bun.sleep(10);
   }
-  throw new Error(`timed out waiting for ${message}; job was ${JSON.stringify(currentJob())}`);
+  throw new Error(`timed out waiting for ${message}; job was ${JSON.stringify(last)}`);
 }
 
 test("GET / returns the upload page", async () => {
@@ -89,17 +93,16 @@ test("GET /status reports the job and saved worlds", async () => {
   const response = await fetch(`${base}/status`);
   expect(response.status).toBe(200);
   const body = (await response.json()) as {
-    job: { message?: string };
-    worlds: { zip: string; serverName: string; state: string }[];
+    worlds: Array<{ zip: string; serverName: string; state: string; id: string }>;
   };
-  expect(body.worlds).toEqual([
-    {
-      zip: "100-Alpha.zip",
-      serverName: "alpha",
-      container: "minecraft-alpha",
-      state: "missing",
-    },
-  ]);
+  expect(body.worlds).toHaveLength(1);
+  expect(body.worlds[0]).toMatchObject({
+    zip: "100-Alpha.zip",
+    serverName: "alpha",
+    container: "minecraft-alpha",
+    state: "missing",
+  });
+  expect(body.worlds[0].id).toMatch(/^[0-9a-f-]{36}$/);
 });
 
 test("a zip upload is saved and then listed", async () => {
@@ -193,7 +196,6 @@ test("run and stop require a known saved zip", async () => {
 
 test("run answers before the world is ready", async () => {
   await writeFile(join(fx.uploadDir, "100-Alpha.zip"), "zip");
-  await writePaperConfig(fx, "alpha", VELOCITY_ENABLED_YAML);
   fx.docker.delayNextMs = 400;
 
   const started = Date.now();
@@ -201,9 +203,12 @@ test("run answers before the world is ready", async () => {
   expect(Date.now() - started).toBeLessThan(300);
   expect(response.status).toBe(303);
   expect(locationOf(response)).toBe("/?ok=Starting 100-Alpha.zip");
-  expect(currentJob().message).not.toBe("run finished");
+  const startedStatus = (await (await fetch(`${base}/status`)).json()) as {
+    worlds: Array<{ zip: string; job?: { message?: string } }>;
+  };
+  expect(startedStatus.worlds[0]?.job?.message).not.toBe("run finished");
 
-  await waitForJob("run finished");
+  await waitForJob("100-Alpha.zip", "run finished");
   expect(fx.docker.containers.get("minecraft-alpha")?.state).toBe("running");
 });
 
