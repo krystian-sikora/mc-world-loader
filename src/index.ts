@@ -7,7 +7,8 @@ import {
   saveZip,
   uploadDir,
 } from "./storage";
-import { currentJob, listWorldStatuses, runWorld, stopWorld } from "./world-server";
+import { listWorldStatuses, runWorld, stopWorld } from "./world-server";
+import { loadPlugins } from "./plugins";
 import { page } from "./page.ts";
 
 function redirect(location: string): Response {
@@ -86,7 +87,6 @@ export async function handleRequest(req: Request): Promise<Response> {
 
   if (req.method === "GET" && url.pathname === "/status") {
     return Response.json({
-      job: currentJob(),
       worlds: await listWorldStatuses(),
     });
   }
@@ -142,6 +142,7 @@ export function startServer(options?: { port?: number; hostname?: string }) {
 
 if (import.meta.main) {
   await ensureUploadDir();
+  loadPlugins();
   const server = startServer();
   console.log(`Listening on http://${server.hostname}:${server.port}`);
   console.log(`Saving zips to ${uploadDir()}`);

@@ -2,26 +2,20 @@ services:
   web:
     build: .
     ports:
-      - "3000:3000"
-    env_file:
-      - /home/kuchi/code/homelab/stacks/minecraft/.env
+      - "${LOADER_PORT:-3000}:3000"
     environment:
       HOST: "0.0.0.0"
       PORT: "3000"
       UPLOAD_DIR: /data/worlds
-      HOST_UPLOAD_DIR: /home/kuchi/code/mc-world-loader/data/worlds
-      HOST_MINIGAMES_DIR: /home/kuchi/game-servers/minigames
-      MINIGAMES_DIR: /minigames
-      VELOCITY_SECRET_FILE: /run/secrets/forwarding.secret
-      VELOCITY_TOML: /hub/velocity.toml
-      AUTOSTOPPER_CONFIG: /hub/autostopper.yml
-      MINECRAFT_NETWORK: minecraft_default
-      PROXY_CONTAINER: mc-proxy
+      MC_ADVERTISE_HOST: "${MC_ADVERTISE_HOST:-localhost}"
+      MC_PORT_START: "${MC_PORT_START:-25565}"
+      MC_PORT_COUNT: "${MC_PORT_COUNT:-100}"
+      MC_VERSION: "${MC_VERSION:-26.3}"
+      MC_MEMORY: "${MC_MEMORY:-1280M}"
     volumes:
-      - ./data:/data
+      - loader-data:/data
       - /var/run/docker.sock:/var/run/docker.sock
-      - /home/kuchi/game-servers/minigames:/minigames
-      - /home/kuchi/code/homelab/stacks/minecraft/config/velocity/forwarding.secret:/run/secrets/forwarding.secret:ro
-      - /home/kuchi/code/homelab/stacks/minecraft/config/velocity/velocity.toml:/hub/velocity.toml
-      - /home/kuchi/game-servers/minecraft/proxy/plugins/autostopper/config.yml:/hub/autostopper.yml
     restart: unless-stopped
+
+volumes:
+  loader-data:

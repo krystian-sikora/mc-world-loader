@@ -1,0 +1,13 @@
+services:
+  web:
+    environment:
+      LOADER_PLUGINS: homelab-hub
+      HUB_NETWORK: minecraft_default
+      HUB_PROXY_CONTAINER: mc-proxy
+      HUB_VELOCITY_TOML: /hub/velocity.toml
+      HUB_AUTOSTOPPER_CONFIG: /hub/autostopper.yml
+      HUB_SECRET_FILE: /run/secrets/forwarding.secret
+    volumes:
+      - /home/kuchi/code/homelab/stacks/minecraft/config/velocity/forwarding.secret:/run/secrets/forwarding.secret:ro
+      - /home/kuchi/code/homelab/stacks/minecraft/config/velocity/velocity.toml:/hub/velocity.toml
+      - /home/kuchi/game-servers/minecraft/proxy/plugins/autostopper/config.yml:/hub/autostopper.yml

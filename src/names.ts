@@ -12,35 +12,26 @@ export function slugify(value: string): string {
   return slug === "" ? "world" : slug;
 }
 
-export function serverNameForZip(filename: string, allZips: string[]): string {
-  const assigned = assignServerNames(allZips);
-  const name = assigned.get(filename);
-  if (!name) {
-    throw new Error(`Unknown zip: ${filename}`);
+export function allocateServerName(original: string, used: Set<string>): string {
+  const base = slugify(zipStem(original));
+  let name = base;
+  let n = 2;
+  while (used.has(name)) {
+    name = `${base}-${n}`;
+    n += 1;
   }
+  used.add(name);
   return name;
-}
-
-export function assignServerNames(allZips: string[]): Map<string, string> {
-  const used = new Set(RESERVED);
-  const names = new Map<string, string>();
-  const sorted = [...allZips].sort();
-
-  for (const filename of sorted) {
-    const base = slugify(zipStem(filename));
-    let name = base;
-    let n = 2;
-    while (used.has(name)) {
-      name = `${base}-${n}`;
-      n += 1;
-    }
-    used.add(name);
-    names.set(filename, name);
-  }
-
-  return names;
 }
 
 export function containerName(serverName: string): string {
   return `minecraft-${serverName}`;
+}
+
+export function volumeName(worldId: string): string {
+  return `mc-world-loader-${worldId}`;
+}
+
+export function initialUsedNames(): Set<string> {
+  return new Set(RESERVED);
 }

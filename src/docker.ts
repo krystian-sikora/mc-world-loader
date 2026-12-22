@@ -14,13 +14,28 @@ export type ContainerInfo = {
   Labels: Record<string, string>;
 };
 
-type DockerResponse = {
-  status: number;
-  body: string;
+export type Mount = {
+  source: string;
+  target: string;
 };
 
-function dockerRequest(method: string, path: string, body?: unknown): Promise<DockerResponse> {
-  const payload = body === undefined ? undefined : JSON.stringify(body);
+type DockerResponse = {
+  status: number;
+  body: Uint8Array;
+};
+
+function dockerRequest(
+  method: string,
+  path: string,
+  body?: string | Uint8Array,
+  contentType?: string,
+): Promise<DockerResponse> {
+  const payload =
+    body === undefined
+      ? undefined
+      : typeof body === "string"
+        ? Buffer.from(body)
+        : Buffer.from(body);
 
   return new Promise((resolve, reject) => {
     const req = http.request(
@@ -30,8 +45,8 @@ function dockerRequest(method: string, path: string, body?: unknown): Promise<Do
         method,
         headers: payload
           ? {
-              "Content-Type": "application/json",
-              "Content-Length": Buffer.byteLength(payload),
+              "Content-Type": contentType ?? "application/json",
+              "Content-Length": payload.byteLength,
             }
           : undefined,
       },
@@ -41,7 +56,7 @@ function dockerRequest(method: string, path: string, body?: unknown): Promise<Do
         res.on("end", () => {
           resolve({
             status: res.statusCode ?? 0,
-            body: Buffer.concat(chunks).toString("utf8"),
+            body: new Uint8Array(Buffer.concat(chunks)),
           });
         });
       },
@@ -54,15 +69,23 @@ function dockerRequest(method: string, path: string, body?: unknown): Promise<Do
   });
 }
 
+function decode(body: Uint8Array): string {
+  return new TextDecoder().decode(body);
+}
+
 async function dockerJson<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const res = await dockerRequest(method, path, body);
+  const res = await dockerRequest(
+    method,
+    path,
+    body === undefined ? undefined : JSON.stringify(body),
+  );
   if (res.status >= 400) {
-    throw new Error(`Docker ${method} ${path} failed: ${res.status} ${res.body}`);
+    throw new Error(`Docker ${method} ${path} failed: ${res.status} ${decode(res.body)}`);
   }
-  if (res.body === "") {
+  if (res.body.byteLength === 0) {
     return undefined as T;
   }
-  return JSON.parse(res.body) as T;
+  return JSON.parse(decode(res.body)) as T;
 }
 
 export async function inspectContainer(name: string): Promise<ContainerInfo | null> {
@@ -71,9 +94,9 @@ export async function inspectContainer(name: string): Promise<ContainerInfo | nu
     return null;
   }
   if (res.status >= 400) {
-    throw new Error(`Docker inspect ${name} failed: ${res.status} ${res.body}`);
+    throw new Error(`Docker inspect ${name} failed: ${res.status} ${decode(res.body)}`);
   }
-  const data = JSON.parse(res.body) as {
+  const data = JSON.parse(decode(res.body)) as {
     Id: string;
     Name: string;
     State: { Status: string };
@@ -93,32 +116,71 @@ export async function listLoaderContainers(): Promise<ContainerInfo[]> {
   return dockerJson<ContainerInfo[]>("GET", `/containers/json?all=1&filters=${filters}`);
 }
 
+export async function publishedHostPorts(): Promise<Set<number>> {
+  const containers = await dockerJson<Array<{ Ports?: Array<{ PublicPort?: number }> }>>(
+    "GET",
+    "/containers/json?all=1",
+  );
+  const ports = new Set<number>();
+  for (const container of containers ?? []) {
+    for (const port of container.Ports ?? []) {
+      if (port.PublicPort !== undefined) {
+        ports.add(port.PublicPort);
+      }
+    }
+  }
+  return ports;
+}
+
 export async function createContainer(options: {
   name: string;
   image: string;
   env: string[];
-  binds: string[];
-  network: string;
-  alias: string;
+  mounts: Mount[];
+  network?: string;
+  alias?: string;
   labels: Record<string, string>;
+  portBindings?: Record<string, Array<{ HostIp?: string; HostPort: string }>>;
 }): Promise<void> {
+  const exposed =
+    options.portBindings && Object.keys(options.portBindings).length > 0
+      ? Object.fromEntries(Object.keys(options.portBindings).map((port) => [port, {}]))
+      : undefined;
   await dockerJson("POST", `/containers/create?name=${encodeURIComponent(options.name)}`, {
     Image: options.image,
     Env: options.env,
     Labels: options.labels,
+    ...(exposed ? { ExposedPorts: exposed } : {}),
     HostConfig: {
-      Binds: options.binds,
+      Mounts: options.mounts.map((mount) => ({
+        Type: "volume",
+        Source: mount.source,
+        Target: mount.target,
+      })),
       RestartPolicy: { Name: "no" },
-      NetworkMode: options.network,
+      ...(options.portBindings ? { PortBindings: options.portBindings } : {}),
+      ...(options.network ? { NetworkMode: options.network } : {}),
     },
-    NetworkingConfig: {
-      EndpointsConfig: {
-        [options.network]: {
-          Aliases: [options.alias],
-        },
-      },
-    },
+    ...(options.network
+      ? {
+          NetworkingConfig: {
+            EndpointsConfig: {
+              [options.network]: {
+                Aliases: [options.alias ?? options.name],
+              },
+            },
+          },
+        }
+      : {}),
   });
+}
+
+export async function removeContainer(name: string): Promise<void> {
+  const res = await dockerRequest("DELETE", `/containers/${encodeURIComponent(name)}?force=1`);
+  if (res.status === 204 || res.status === 200 || res.status === 404) {
+    return;
+  }
+  throw new Error(`Docker remove ${name} failed: ${res.status} ${decode(res.body)}`);
 }
 
 export async function startContainer(name: string): Promise<void> {
@@ -126,7 +188,7 @@ export async function startContainer(name: string): Promise<void> {
   if (res.status === 304 || res.status === 204 || res.status === 200) {
     return;
   }
-  throw new Error(`Docker start ${name} failed: ${res.status} ${res.body}`);
+  throw new Error(`Docker start ${name} failed: ${res.status} ${decode(res.body)}`);
 }
 
 export async function stopContainer(name: string): Promise<void> {
@@ -137,7 +199,7 @@ export async function stopContainer(name: string): Promise<void> {
   if (res.status === 404) {
     return;
   }
-  throw new Error(`Docker stop ${name} failed: ${res.status} ${res.body}`);
+  throw new Error(`Docker stop ${name} failed: ${res.status} ${decode(res.body)}`);
 }
 
 export async function restartContainer(name: string): Promise<void> {
@@ -145,7 +207,7 @@ export async function restartContainer(name: string): Promise<void> {
   if (res.status === 204 || res.status === 200) {
     return;
   }
-  throw new Error(`Docker restart ${name} failed: ${res.status} ${res.body}`);
+  throw new Error(`Docker restart ${name} failed: ${res.status} ${decode(res.body)}`);
 }
 
 export async function containerLogs(name: string): Promise<string> {
@@ -154,9 +216,43 @@ export async function containerLogs(name: string): Promise<string> {
     `/containers/${encodeURIComponent(name)}/logs?stdout=1&stderr=1&tail=200`,
   );
   if (res.status >= 400) {
-    throw new Error(`Docker logs ${name} failed: ${res.status} ${res.body}`);
+    throw new Error(`Docker logs ${name} failed: ${res.status} ${decode(res.body)}`);
+  }
+  return decode(res.body);
+}
+
+export async function getContainerArchive(name: string, path: string): Promise<Uint8Array | null> {
+  const res = await dockerRequest(
+    "GET",
+    `/containers/${encodeURIComponent(name)}/archive?path=${encodeURIComponent(path)}`,
+  );
+  if (res.status === 404) {
+    return null;
+  }
+  if (res.status >= 400) {
+    throw new Error(
+      `Docker archive read ${name}:${path} failed: ${res.status} ${decode(res.body)}`,
+    );
   }
   return res.body;
+}
+
+export async function putContainerArchive(
+  name: string,
+  path: string,
+  archive: Uint8Array,
+): Promise<void> {
+  const res = await dockerRequest(
+    "PUT",
+    `/containers/${encodeURIComponent(name)}/archive?path=${encodeURIComponent(path)}`,
+    archive,
+    "application/x-tar",
+  );
+  if (res.status >= 400) {
+    throw new Error(
+      `Docker archive write ${name}:${path} failed: ${res.status} ${decode(res.body)}`,
+    );
+  }
 }
 
 export function isOwnedLoaderContainer(info: ContainerInfo | null): boolean {

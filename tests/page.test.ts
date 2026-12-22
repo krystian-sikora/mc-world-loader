@@ -4,21 +4,38 @@ import type { WorldStatus } from "../src/world-server";
 
 const world: WorldStatus = {
   zip: `say <"hi">&`,
+  id: "id-1",
   serverName: "alpha",
   container: "minecraft-alpha",
   state: "running",
+  directPort: 25565,
+  address: "play.example.test:25565",
 };
 
-test("page escapes world names in text and form fields", () => {
+test("page escapes world names and shows a direct address and forms", () => {
   const html = page({ worlds: [world], job: {} });
   expect(html).toContain("say &lt;&quot;hi&quot;&gt;&amp;");
   expect(html).toContain('value="say &lt;&quot;hi&quot;&gt;&amp;"');
   expect(html).not.toContain("No worlds saved yet.");
   expect(html).toContain('action="/run"');
   expect(html).toContain('action="/stop"');
-  expect(html).toContain("alpha");
-  expect(html).toContain("running");
+  expect(html).toContain("play.example.test:25565");
   expect(html).toContain("<style>");
+});
+
+test("page shows per-world job errors and connection details", () => {
+  const html = page({
+    worlds: [
+      {
+        ...world,
+        address: undefined,
+        directPort: undefined,
+        job: { zip: world.zip, action: "run", error: "<boom>" },
+      },
+    ],
+  });
+  expect(html).toContain("Error: &lt;boom&gt;");
+  expect(html).toContain("mc-message-error");
 });
 
 test("page shows an empty-state line when nothing is saved", () => {
@@ -33,7 +50,11 @@ test("an ok message wins over an error and the current job", () => {
     worlds: [],
     ok: "Saved Cool.zip",
     error: "nope",
-    job: { error: "Container minecraft-alpha is not managed by this app", message: "working" },
+    job: {
+      zip: "a",
+      error: "Container minecraft-alpha is not managed by this app",
+      message: "working",
+    },
   });
   expect(html).toContain("Saved Cool.zip");
   expect(html).toContain("mc-message-ok");
@@ -48,20 +69,14 @@ test("errors are labelled and escaped", () => {
   expect(html).not.toContain("<b>bad</b>");
 });
 
-test("a job error is shown when the query string has no status", () => {
-  const html = page({
-    worlds: [],
-    job: { error: "Unknown zip" },
+test("job states supply messages and errors when there is no query status", () => {
+  expect(page({ worlds: [], job: { zip: "a", error: "Unknown zip" } })).toContain(
+    "Error: Unknown zip",
+  );
+  const message = page({
+    worlds: [{ ...world, job: { zip: world.zip, message: "running first boot" } }],
   });
-  expect(html).toContain("Error: Unknown zip");
-  expect(html).toContain("mc-message-error");
-});
-
-test("a job message is shown when there is no error", () => {
-  const html = page({
-    worlds: [],
-    job: { message: "working" },
-  });
-  expect(html).toContain("working");
-  expect(html).toContain("mc-message-info");
+  expect(message).toContain("running first boot");
+  expect(message).toContain("mc-message-info");
+  expect(page({ worlds: [] })).toContain("mc-message-info");
 });

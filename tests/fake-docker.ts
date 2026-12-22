@@ -1,10 +1,15 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { unlink } from "node:fs/promises";
+import { posix } from "node:path";
+import { buildTar, readTar } from "../src/tar";
 
 export type FakeContainer = {
   state: string;
   labels: Record<string, string>;
   logs: string;
+  mounts: Array<{ Source: string; Target: string }>;
+  ports: Array<{ PublicPort: number }>;
+  files: Map<string, Uint8Array>;
 };
 
 export type RecordedRequest = {
@@ -17,12 +22,13 @@ export type DockerOverride = {
   method: string;
   pathname: string;
   status: number;
-  body?: string;
+  body?: string | Uint8Array;
 };
 
 export class FakeDocker {
   readonly requests: RecordedRequest[] = [];
   readonly containers = new Map<string, FakeContainer>();
+  readonly volumes = new Map<string, Map<string, Uint8Array>>();
   readonly overrides: DockerOverride[] = [];
   hold: Promise<void> | null = null;
   delayNextMs = 0;
@@ -53,6 +59,59 @@ export class FakeDocker {
     return fake;
   }
 
+  writeVolumeFile(volume: string, relativePath: string, contents: string): void {
+    let files = this.volumes.get(volume);
+    if (!files) {
+      files = new Map();
+      this.volumes.set(volume, files);
+    }
+    files.set(relativePath, new TextEncoder().encode(contents));
+  }
+
+  readVolumeFile(volume: string, relativePath: string): string | null {
+    const bytes = this.volumes.get(volume)?.get(relativePath);
+    return bytes ? new TextDecoder().decode(bytes) : null;
+  }
+
+  addContainer(name: string, options: Partial<FakeContainer> = {}): void {
+    this.containers.set(name, {
+      state: options.state ?? "exited",
+      labels: options.labels ?? {},
+      logs: options.logs ?? "Done (1.0s)!",
+      mounts: options.mounts ?? [],
+      ports: options.ports ?? [],
+      files: options.files ?? new Map(),
+    });
+  }
+
+  private fileFor(container: FakeContainer, absolutePath: string): Uint8Array | undefined {
+    const path = posix.normalize(absolutePath);
+    for (const mount of container.mounts) {
+      if (path === mount.Target || path.startsWith(`${mount.Target}/`)) {
+        const relative = path.slice(mount.Target.length).replace(/^\//, "");
+        return this.volumes.get(mount.Source)?.get(relative);
+      }
+    }
+    return container.files.get(path);
+  }
+
+  private setFile(container: FakeContainer, absolutePath: string, data: Uint8Array): void {
+    const path = posix.normalize(absolutePath);
+    for (const mount of container.mounts) {
+      if (path === mount.Target || path.startsWith(`${mount.Target}/`)) {
+        const relative = path.slice(mount.Target.length).replace(/^\//, "");
+        let files = this.volumes.get(mount.Source);
+        if (!files) {
+          files = new Map();
+          this.volumes.set(mount.Source, files);
+        }
+        files.set(relative, data);
+        return;
+      }
+    }
+    container.files.set(path, data);
+  }
+
   async stop(): Promise<void> {
     await new Promise<void>((resolve, reject) => {
       this.server.close((error) => (error ? reject(error) : resolve()));
@@ -61,9 +120,13 @@ export class FakeDocker {
   }
 
   private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    const body = await readBody(req);
+    const bytes = await readBody(req);
     const path = req.url ?? "/";
-    this.requests.push({ method: req.method ?? "GET", path, body });
+    this.requests.push({
+      method: req.method ?? "GET",
+      path,
+      body: Buffer.from(bytes).toString("utf8"),
+    });
     if (this.delayNextMs > 0) {
       const wait = this.delayNextMs;
       this.delayNextMs = 0;
@@ -111,6 +174,7 @@ export class FakeDocker {
           State: container.state,
           Status: container.state,
           Labels: container.labels,
+          Ports: container.ports,
         }));
       send(res, 200, JSON.stringify(list));
       return;
@@ -118,11 +182,23 @@ export class FakeDocker {
 
     if (req.method === "POST" && parts[1] === "create") {
       const name = url.searchParams.get("name") ?? "";
-      const parsed = body === "" ? {} : (JSON.parse(body) as { Labels?: Record<string, string> });
-      this.containers.set(name, {
+      const raw = bytes.byteLength === 0 ? "{}" : Buffer.from(bytes).toString("utf8");
+      const parsed = JSON.parse(raw) as {
+        Labels?: Record<string, string>;
+        HostConfig?: {
+          Mounts?: Array<{ Source: string; Target: string }>;
+          PortBindings?: Record<string, Array<{ HostPort?: string }>>;
+        };
+      };
+      const ports = Object.values(parsed.HostConfig?.PortBindings ?? {})
+        .flat()
+        .filter((binding) => binding.HostPort !== undefined)
+        .map((binding) => ({ PublicPort: Number(binding.HostPort) }));
+      this.addContainer(name, {
         state: "created",
         labels: parsed.Labels ?? {},
-        logs: "Done (1.0s)!",
+        mounts: parsed.HostConfig?.Mounts ?? [],
+        ports,
       });
       send(res, 201, JSON.stringify({ Id: name }));
       return;
@@ -131,6 +207,16 @@ export class FakeDocker {
     const name = parts[1] ?? "";
     const action = parts[2] ?? "";
     const container = this.containers.get(name);
+
+    if (req.method === "DELETE" && action === "") {
+      if (!container) {
+        send(res, 404, "no such container");
+        return;
+      }
+      this.containers.delete(name);
+      send(res, 204, "");
+      return;
+    }
 
     if (req.method === "GET" && action === "json") {
       if (!container) {
@@ -159,6 +245,32 @@ export class FakeDocker {
       return;
     }
 
+    if (action === "archive") {
+      if (!container) {
+        send(res, 404, "no such container");
+        return;
+      }
+      const base = posix.normalize(url.searchParams.get("path") ?? "/");
+      if (req.method === "PUT") {
+        for (const entry of readTar(bytes)) {
+          if (entry.data !== undefined) {
+            this.setFile(container, posix.join(base, entry.name), entry.data);
+          }
+        }
+        send(res, 200, "");
+        return;
+      }
+      if (req.method === "GET") {
+        const data = this.fileFor(container, base);
+        if (!data) {
+          send(res, 404, "not found");
+          return;
+        }
+        send(res, 200, buildTar([{ name: posix.basename(base), data }]));
+        return;
+      }
+    }
+
     if (
       req.method === "POST" &&
       (action === "start" || action === "stop" || action === "restart")
@@ -185,17 +297,17 @@ function labelFilters(url: URL): string[] {
   return parsed.label ?? [];
 }
 
-function send(res: ServerResponse, status: number, body: string): void {
+function send(res: ServerResponse, status: number, body: string | Uint8Array): void {
   res.statusCode = status;
   res.setHeader("Content-Type", "application/json");
-  res.end(body);
+  res.end(typeof body === "string" ? body : Buffer.from(body));
 }
 
-function readBody(req: IncomingMessage): Promise<string> {
+function readBody(req: IncomingMessage): Promise<Uint8Array> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     req.on("data", (chunk: Buffer) => chunks.push(chunk));
-    req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
+    req.on("end", () => resolve(new Uint8Array(Buffer.concat(chunks))));
     req.on("error", reject);
   });
 }
